@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HerFunds — Voice Money Safety & Budget Helper</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 720px; margin: 24px auto; padding: 16px; background: #f7f9fc; color: #1a202c; }
+    .card { background: #fff; border-radius: 12px; padding: 18px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    button { padding: 12px 16px; border-radius: 8px; border: none; cursor: pointer; font-weight: bold; margin: 4px; }
+    .mic-btn { background: #1d4ed8; color: #fff; font-size: 16px; padding: 14px 20px; }
+    .mic-btn.listening { background: #dc2626; }
+    .sample-btn { background: #e2e8f0; color: #1e293b; }
+    .warn-btn { background: #fef3c7; color: #92400e; }
+    textarea { width: 100%; min-height: 70px; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1; margin-top: 8px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-weight: bold; font-size: 13px; }
+    .HIGH { background: #fee2e2; color: #991b1b; }
+    .CAUTION { background: #fef3c7; color: #92400e; }
+    .CLARIFY { background: #e0e7ff; color: #3730a3; }
+    .BUDGET { background: #dcfce7; color: #166534; }
+    .bar { display: flex; height: 22px; border-radius: 8px; overflow: hidden; margin: 10px 0; }
+    .needs { background: #2563eb; }
+    .savings { background: #16a34a; }
+    .sip { background: #f59e0b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>HerFunds — Voice Money Safety & Budgeting</h2>
+    <p>Speak in Hinglish, Hindi, or English—or tap a quick sample below.</p>
+    <button class="mic-btn" id="micBtn" onclick="toggleListening()">Tap to Speak (Mic)</button>
+    <button class="sample-btn" onclick="runSample('Mujhe SMS aaya hai ki aaj raat bijli kat jayegi aur is link se 2500 UPI pay karo, kya yeh real hai?', false, 0.95)">Sample: Fake Bijli SMS</button>
+    <button class="sample-btn" onclick="runSample('Is mahine 10,000 mein se kitna bachaun?', false, 0.95)">Sample: ₹10,000 Budget Split</button>
+    <button class="warn-btn" onclick="runSample('bijli ... link ... 250 ...', true, 0.3)">Sample: Noisy / Unclear Audio</button>
+
+    <label style="display:block; margin-top:12px;"><strong>Transcript (editable before checking):</strong></label>
+    <textarea id="transcript" placeholder="Your spoken words will appear here..."></textarea>
+    <br />
+    <button class="mic-btn" style="background:#0f766e;" onclick="analyzeText(0.9, false)">Check Now</button>
+    <button class="sample-btn" onclick="speakLast()">Replay Voice</button>
+  </div>
+
+  <div class="card" id="resultCard" style="display:none;">
+    <span id="badge" class="badge"></span>
+    <p id="spokenText" style="font-size: 16px; font-weight: bold; margin-top: 10px;"></p>
+    <div id="budgetBox" style="display:none;">
+      <div class="bar">
+        <div id="barNeeds" class="needs" style="width:50%"></div>
+        <div id="barSavings" class="savings" style="width:30%"></div>
+        <div id="barSip" class="sip" style="width:20%"></div>
+      </div>
+      <p id="budgetDetails"></p>
+    </div>
+    <p style="background:#fffbeb; padding:10px; border-radius:8px;"><strong>Safety Note:</strong> <span id="otpWarning"></span></p>
+    <strong>Key Signals / Red Flags:</strong>
+    <ul id="redFlags"></ul>
+    <strong>Safe Next Steps:</strong>
+    <ul id="nextSteps"></ul>
+  </div>
+
+  <script>
+    let lastSpeech = "";
+    let recognition = null;
+    let isListening = false;
+    let silenceTimer = null;
+    let finalizedText = "";
+
+    function speakText(msg) {
+      lastSpeech = msg;
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(msg);
+        utter.lang = "en-IN";
+        window.speechSynthesis.speak(utter);
+      }
+    }
+
+    function replayVoice() {
+      if (lastSpeech) speakText(lastSpeech);
+    }
+    window.speakLast = replayVoice;
+
+    function resetMicUi() {
+      clearTimeout(silenceTimer);
+      isListening = false;
+      const btn = document.getElementById("micBtn");
+      btn.innerText = "Tap to Speak (Mic)";
+      btn.classList.remove("listening");
+    }
+
+    function stopAndAnalyze() {
+      clearTimeout(silenceTimer);
+      if (recognition && isListening) {
+        isListening = false;
+        try {
+          recognition.stop();
+        } catch (_) {}
+      }
+      resetMicUi();
+      const currentVal = document.getElementById("transcript").value.trim();
+      if (currentVal.length > 0) {
+        analyzeText(0.85, false);
+      } else {
+        analyzeText(0.2, true);
+      }
+    }
+
+    function toggleListening() {
+      if (isListening) {
+        stopAndAnalyze();
+        return;
+      }
+
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        alert("Browser speech recognition is not supported here. Please use Chrome/Edge, type below, or tap a sample.");
+        return;
+      }
+
+      finalizedText = document.getElementById("transcript").value.trim();
+      if (finalizedText) finalizedText += " ";
+
+      recognition = new SR();
+      recognition.lang = "en-IN";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      isListening = true;
+      const btn = document.getElementById("micBtn");
+      btn.innerText = "Done Speaking (Tap to Stop)";
+      btn.classList.add("listening");
+
+      recognition.onresult = (event) => {
+        clearTimeout(silenceTimer);
+        let interim = "";
+        let sessionFinal = "";
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            sessionFinal += piece + " ";
+          } else {
+            interim += piece;
+          }
+        }
+
+        if (sessionFinal) {
+          finalizedText += sessionFinal;
+        }
+        document.getElementById("transcript").value = (finalizedText + interim).trim();
+
+        silenceTimer = setTimeout(() => {
+          stopAndAnalyze();
+        }, 2500);
+      };
+
+      recognition.onerror = (e) => {
+        clearTimeout(silenceTimer);
+        if (e.error === "no-speech") {
+          return;
+        }
+        resetMicUi();
+        alert("Mic issue (" + e.error + "). You can edit the text box or tap a sample button.");
+      };
+
+      recognition.onend = () => {
+        if (isListening) {
+          try {
+            recognition.start();
+          } catch (_) {
+            resetMicUi();
+          }
+        } else {
+          resetMicUi();
+        }
+      };
+
+      try {
+        recognition.start();
+      } catch (err) {
+        resetMicUi();
+        alert("Could not start microphone: " + err.message);
+      }
+    }
+    window.toggleListening = toggleListening;
+
+    function runSample(text, noisy, conf) {
+      if (isListening) {
+        isListening = false;
+        try { recognition.stop(); } catch (_) {}
+        resetMicUi();
+      }
+      document.getElementById("transcript").value = text;
+      analyzeText(conf, noisy);
+    }
+
+    async function analyzeText(confidence = 0.9, noisy = false) {
+      const transcript = document.getElementById("transcript").value;
+      const resp = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transcript, confidence, noisy })
+      });
+      const data = await resp.json();
+
+      document.getElementById("resultCard").style.display = "block";
+      const badgeEl = document.getElementById("badge");
+      badgeEl.innerText = data.risk_badge;
+      badgeEl.className = "badge " + (data.risk_badge.split(" ")[0]);
+
+      document.getElementById("spokenText").innerText = data.spoken_reply;
+      document.getElementById("otpWarning").innerText = data.otp_warning;
+
+      const flagsEl = document.getElementById("redFlags");
+      flagsEl.innerHTML = "";
+      (data.red_flags || []).forEach((f) => {
+        const li = document.createElement("li");
+        li.innerText = f;
+        flagsEl.appendChild(li);
+      });
+
+      const stepsEl = document.getElementById("nextSteps");
+      stepsEl.innerHTML = "";
+      (data.next_steps || []).forEach((s) => {
+        const li = document.createElement("li");
+        li.innerText = s;
+        stepsEl.appendChild(li);
+      });
+
+      const budgetBox = document.getElementById("budgetBox");
+      if (data.budget_split) {
+        budgetBox.style.display = "block";
+        const b = data.budget_split;
+        document.getElementById("budgetDetails").innerText =
+          `Total ₹${b.total}: Needs ${b.needs_pct}% (₹${b.needs_amt}) | Emergency/Savings ${b.savings_pct}% (₹${b.savings_amt}) | Beginner SIP/Learning ${b.sip_pct}% (₹${b.sip_amt})`;
+      } else {
+        budgetBox.style.display = "none";
+      }
+
+      speakText(data.spoken_reply);
+    }
+  </script>
+</body>
+</html>
